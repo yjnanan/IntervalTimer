@@ -1,0 +1,76 @@
+name: iOS 编译验证
+
+# 触发时机：推送代码或手动触发
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:   # 允许在 GitHub 网页上手动点击运行
+
+jobs:
+  # ─────────────────────────────────────────
+  # Job 1: Python 逻辑验证（Linux，免费快速）
+  # ─────────────────────────────────────────
+  logic-verify:
+    name: 🔍 逻辑模拟验证 (Python)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 运行 Swift 静态语法检查
+        run: python3 verify/swift_syntax_checker.py
+
+      - name: 运行核心逻辑模拟验证
+        run: python3 verify/logic_simulator.py
+
+  # ─────────────────────────────────────────
+  # Job 2: Xcode 真实编译（macOS，需要 macOS runner）
+  # ─────────────────────────────────────────
+  xcode-build:
+    name: 🔨 Xcode 编译验证 (macOS)
+    runs-on: macos-14        # macOS Sonoma，内置 Xcode 15
+    needs: logic-verify      # 逻辑验证通过后才执行编译
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 查看 Xcode 版本
+        run: xcodebuild -version
+
+      - name: 列出可用模拟器 SDK
+        run: xcodebuild -showsdks | grep -i "simulator"
+
+      - name: 🔨 执行编译（iOS Simulator，无需签名）
+        run: |
+          xcodebuild build \
+            -project IntervalTimer.xcodeproj \
+            -scheme IntervalTimer \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            | tee build_output.txt \
+            | xcpretty --color --simple \
+            || (echo "⚠️  xcpretty 不可用，输出原始日志"; cat build_output.txt; exit 1)
+
+      - name: 上传编译日志（失败时查看）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build_output.txt
+          retention-days: 7
+
+      - name: ✅ 编译成功提示
+        run: echo "🎉 编译成功！Swift 语法和类型检查全部通过。"
